@@ -18,7 +18,7 @@ with st.sidebar:
     start=st.selectbox("Starting virtual capital (TRY)",[1000000,10000000,100000000],index=1)
     if st.button("New challenge",use_container_width=True):reset(start);st.rerun()
     repo=st.number_input("Repo annual rate (%)",0.,150.,39.,.5)
-    borrow=st.number_input("Stock borrow cost (%)",0.,100.,9.5,.5)
+    borrow=st.number_input("Stock borrow cost (%)",0.,100.,10.0,.5)
     margin=st.slider("Reserve capital (% of spot notional)",5,100,30,5)
     fee=st.number_input("Fees (bps per leg)",0.,100.,0.,.5)
     delta=st.number_input("Slippage buffer (TRY/share)",0.,10.,.1,.05)
