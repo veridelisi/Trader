@@ -1,30 +1,29 @@
-# SpreadLab — The Trading Challenge
+# SpreadLab — SSF Trading Challenge
 
-An **English-language Streamlit app** that teaches crypto spot–futures basis trading using public order-book snapshots, virtual capital and a simple challenge score.
+An English-language, fully offline Streamlit training game based on the user's **Borsa İstanbul single-stock futures (SSF)** presentation.
 
-## Features
-- Binance or Bybit **public REST** spot and perpetual futures books (no API keys or accounts).
-- A prominent **SIMULATED — NOT LIVE** warning when exchange endpoints are blocked or unavailable.
-- BTC, ETH and SOL scanner, short and reverse basis comparison.
-- Order-book ladders and depth-aware *immediate atomic two-leg paper trades*.
-- Adjustable paper starting capital, financing/borrow assumptions, margin reserves and fees.
-- Open-position ledger, paper close-out, CSV export and trader points.
-
-## Launch locally
+## Start
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Deploy to Streamlit Community Cloud
+Deploy on Streamlit Community Cloud using repo `veridelisi/Trader`, branch `main`, main file `app.py`. **No API keys, accounts, live-feed subscriptions or environment secrets are required.**
 
-Select repository `veridelisi/Trader`, branch `main`, main file `app.py`. No API secrets required. Use the **Refresh public data** button for new snapshots. Streamlit may cache a snapshot for up to ten seconds.
+## Gameplay
 
-## Limitations
+- Eight simulated BIST shares, with spot and M1/M2 futures bid/ask, annualized basis and reverse rate screening.
+- Six-level **synthetic** order books and user-selected futures quote, direction and contract size.
+- Market advances step by step; limit fills are triggered when the simulated opposite price crosses the limit.
+- Futures fill is followed by separate user-controlled spot hedge with order-book depth and VWAP.
+- Virtual starting capital (1m/10m/100m TRY), configurable notional reserve, fees, repo, share borrowing cost and slippage buffer.
+- Portfolio ledger, event history, CSV download, player score and learning hints.
 
-**Training only, no real orders or account connections.** Binance and Bybit endpoints can be restricted by hosting region or rate limits. Live connectivity has not been verified from the deployment server. Two book snapshots are not synchronized, so cross-market displayed prices are *not guaranteed executable*. Trade simulation optimistically assumes both legs execute instantly and atomically against displayed depth. It does not model queue priority, latency, one-sided hedging, live variation margin, liquidation or borrow availability.
+## Example conventions
 
-**These are perpetual derivatives, not dated equity futures.** The scanner's annualization uses a *user-selected hypothetical horizon*, not contractual maturity. The perpetual funding assumption is not posted to P&L. Required capital is a simplified educational reserve rather than exchange-defined margin. Closing P&L is a quoted-price estimate. The score is a learning aid, not a performance audit. Data licensing and redistribution terms must be checked before broad redistribution.
+The reference exercise starts on 22 Dec 2026. Expiries are 31 Dec 2026 (M1) and 29 Jan 2027 (M2). Settlement-to-settlement horizons are respectively **12** and **40** calendar days. Contract multiplier: **100 shares**. All examples are training conventions and not authoritative live contract specifications.
 
-Not financial advice. Never use this app for real-money trading decisions.
+## Safety and realism
+
+**All data are synthetic.** No Binance/Bybit or BIST API calls are needed. No brokerage orders occur. This is not an exchange trading system. Execution is modeled as atomic all-or-nothing once a futures price crosses the limit; the fill and hedge steps are simplified. No queue priority, partial fills, transaction taxes, floating variation margin, corporate actions or actual stock borrow are modeled. An educational capital reserve is not official exchange margin. Hypothetical cash-and-carry outcome is credited at hedge completion for gameplay, although real positions settle over time. Returns are not guaranteed or suitable for financial decisions.
