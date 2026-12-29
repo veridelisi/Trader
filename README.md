@@ -1,30 +1,30 @@
 # SpreadLab — The Trading Challenge
 
-An English-language Streamlit paper-trading app for crypto spot/futures basis, virtual capital, order-book depth and challenges.
+An **English-language Streamlit app** that teaches crypto spot–futures basis trading using public order-book snapshots, virtual capital and a simple challenge score.
 
 ## Features
+- Binance or Bybit **public REST** spot and perpetual futures books (no API keys or accounts).
+- A prominent **SIMULATED — NOT LIVE** warning when exchange endpoints are blocked or unavailable.
+- BTC, ETH and SOL scanner, short and reverse basis comparison.
+- Order-book ladders and depth-aware *immediate atomic two-leg paper trades*.
+- Adjustable paper starting capital, financing/borrow assumptions, margin reserves and fees.
+- Open-position ledger, paper close-out, CSV export and trader points.
 
-- Public Binance or Bybit spot and perpetual futures order books (API keys not required).
-- Honest offline fallback: clearly labeled **SIMULATED — NOT LIVE**.
-- Spot/futures scanner for BTC, ETH and SOL.
-- Depth-aware two-legged virtual orders with a capital reservation.
-- Cash, positions, estimated closing P&L, downloadable CSV and challenge score.
-- Funding and borrowing assumptions, fees and margin parameters.
-- Optional Bybit dated futures discovery when listed.
-
-## Run
+## Launch locally
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Deploy
+## Deploy to Streamlit Community Cloud
 
-Open [Streamlit Community Cloud](https://share.streamlit.io/), select GitHub repository `veridelisi/Trader`, branch `main`, main file `app.py`. No secrets required.
+Select repository `veridelisi/Trader`, branch `main`, main file `app.py`. No API secrets required. Use the **Refresh public data** button for new snapshots. Streamlit may cache a snapshot for up to ten seconds.
 
-## Caveats
+## Limitations
 
-This is an educational **paper trading simulator**, not a broker. It sends no actual orders. REST book snapshots on the spot and futures legs are not synchronized. No queue priority, order latency, partial hedges or exchange liquidation engine is simulated. Perpetual contracts do not expire; funding varies and an annualized basis is **not a guaranteed arbitrage return**. Funding is an assumption in the model, not automatically realized cash flow. Required capital is a simplified teaching convention, not official exchange margin. Regional API blocks/rate limits may trigger an explicitly labeled synthetic fallback. Check data redistribution terms before public use.
+**Training only, no real orders or account connections.** Binance and Bybit endpoints can be restricted by hosting region or rate limits. Live connectivity has not been verified from the deployment server. Two book snapshots are not synchronized, so cross-market displayed prices are *not guaranteed executable*. Trade simulation optimistically assumes both legs execute instantly and atomically against displayed depth. It does not model queue priority, latency, one-sided hedging, live variation margin, liquidation or borrow availability.
 
-Not investment advice; do not use the app to trade real money.
+**These are perpetual derivatives, not dated equity futures.** The scanner's annualization uses a *user-selected hypothetical horizon*, not contractual maturity. The perpetual funding assumption is not posted to P&L. Required capital is a simplified educational reserve rather than exchange-defined margin. Closing P&L is a quoted-price estimate. The score is a learning aid, not a performance audit. Data licensing and redistribution terms must be checked before broad redistribution.
+
+Not financial advice. Never use this app for real-money trading decisions.
