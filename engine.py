@@ -1,77 +1,41 @@
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import random
-
-@dataclass
-class Book:
-    bids: list
-    asks: list
-    source: str
-    timestamp: str
-    @property
-    def bid(self): return self.bids[0][0]
-    @property
-    def ask(self): return self.asks[0][0]
-
-def normalize(bids,asks,source):
-    b=sorted([(float(p),float(q)) for p,q,*_ in bids if float(q)>0],reverse=True)
-    a=sorted([(float(p),float(q)) for p,q,*_ in asks if float(q)>0])
-    if not b or not a or b[0][0]>=a[0][0]: raise ValueError("Invalid or crossed order book")
-    return Book(b,a,source,datetime.now(timezone.utc).isoformat(timespec="seconds"))
-
-def synthetic(symbol,mid):
-    rng=random.Random(symbol)
-    tick=max(.01,mid*.00001)
-    def make(c):
-        return normalize([[round(c-tick*(i+1),5),round(rng.uniform(.2,5),3)] for i in range(20)],
-                         [[round(c+tick*(i+1),5),round(rng.uniform(.2,5),3)] for i in range(20)],"SIMULATED — NOT LIVE")
-    return make(mid),make(mid*1.015)
-
-def walk(book,direction,qty):
-    levels=book.asks if direction=="buy" else book.bids
-    remaining=qty
-    notional=0.
-    for price,available in levels:
-        filled=min(remaining,available)
-        remaining-=filled
-        notional+=filled*price
-        if remaining<=1e-10: break
-    return qty-remaining,notional/(qty-remaining) if qty>remaining else 0.,remaining
-
-def trade(spot,future,side,qty):
-    if qty<=0: raise ValueError("Quantity must be positive")
-    short=side=="Short basis"
-    fq,fp,fu=walk(future,"sell" if short else "buy",qty)
-    sq,sp,su=walk(spot,"buy" if short else "sell",qty)
-    if fu>1e-9 or su>1e-9: raise ValueError("Insufficient visible depth for BOTH legs. Reduce size.")
-    return dict(side=side,qty=qty,spot_fill=sp,future_fill=fp,spread=(fp-sp if short else sp-fp),
-                timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-
-def carry(spot,rate,days):
-    return spot*(1+rate/36500)**days
-
-def annual_basis(s,f,days):
-    return (f/s-1)*365/max(days,1)*100
-
-def required_capital(spot,qty,side,margin):
-    return spot*qty*(1+margin/100 if side=="Short basis" else margin/100)
-
-def projected(t,repo,borrow,days,fee_bps):
-    s,f,q=t["spot_fill"],t["future_fill"],t["qty"]
-    short=t["side"]=="Short basis"
-    rate=repo if short else repo-borrow
-    funding=(carry(s,rate,days)-s)*q
-    basis=t["spread"]*q
-    fees=(s+f)*q*fee_bps/10000
-    return basis-funding-fees if short else basis+funding-fees
-
-def closeout(t,spot,future,fee_bps):
-    q=t["qty"]
-    if t["side"]=="Short basis":
-        pnl=q*((t["future_fill"]-future.ask)+(spot.bid-t["spot_fill"]))
-        exit_cost=q*(future.ask+spot.bid)*fee_bps/10000
-    else:
-        pnl=q*((future.bid-t["future_fill"])+(t["spot_fill"]-spot.ask))
-        exit_cost=q*(future.bid+spot.ask)*fee_bps/10000
-    entry_cost=q*(t["spot_fill"]+t["future_fill"])*fee_bps/10000
-    return pnl-entry_cost-exit_cost
+"""Fully synthetic BIST SSF paper-market engine, no API access."""
+import math,random
+from datetime import date,timedelta
+SHARES={"PGSUS":(162.50,.10,.05),"THYAO":(284.40,.25,.25),"SASA":(3.24,.01,.01),"ASTOR":(106.70,.10,.05),"ARCLK":(112.40,.10,.05),"AEFES":(15.72,.01,.01),"AKBNK":(67.10,.05,.05),"TUPRS":(201.40,.10,.05)}
+CONTRACT_SHARES=100
+BASE_DATE=date(2026,12,22)
+EXPIRIES={"M1":date(2026,12,31),"M2":date(2027,1,29)}
+def workday_add(x,n):
+    while n:
+        x+=timedelta(days=1)
+        if x.weekday()<5 and x!=date(2027,1,1):n-=1
+    return x
+def settlement_days(trade_day,expiry):
+    return (workday_add(expiry,2)-workday_add(trade_day,2)).days
+def round_tick(x,t,up):
+    return round((math.ceil(x/t-1e-9) if up else math.floor(x/t+1e-9))*t,6)
+def compound(x,r,days):return x*(1+r/36500)**days
+def break_even(bid,ask,repo,borrow,days,delta,tick):
+    return round_tick(compound(ask,repo,days)+delta,tick,True),round_tick(compound(bid,repo-borrow,days)-delta,tick,False)
+def annualized(s,f,d):return (f/s-1)*365/max(1,d)*100
+def ladder(mid,tick,seed,depth=6):
+    r=random.Random(str(seed)); bid=round_tick(mid-tick/2,tick,False);ask=round_tick(mid+tick/2,tick,True)
+    return {"bid":[(round(bid-i*tick,6),r.randrange(300,2400,100)) for i in range(depth)],"ask":[(round(ask+i*tick,6),r.randrange(300,2400,100)) for i in range(depth)]}
+def scenario(symbol,month,step,seed=17):
+    price,st,ft=SHARES[symbol]
+    rng=random.Random(f"{symbol}:{month}:{seed}")
+    price=max(st*10,price+sum(rng.choice([-2,-1,-1,0,0,1,1,2])*st for _ in range(step)))
+    days=settlement_days(BASE_DATE,EXPIRIES[month])
+    basis={"PGSUS":5.93,"THYAO":44,"SASA":19.3,"ASTOR":22.4,"ARCLK":23.2,"AEFES":37.98,"AKBNK":45.2,"TUPRS":40.5}[symbol]+math.sin(step*.71+len(symbol))*3.2
+    return ladder(price,st,f"s:{symbol}:{month}:{step}:{seed}"),ladder(price*(1+basis*days/36500),ft,f"f:{symbol}:{month}:{step}:{seed}")
+def average_fill(levels,shares):
+    left=shares;total=0
+    for price,qty in levels:
+        take=min(qty,left);left-=take;total+=take*price
+        if left<=0:break
+    return total/shares if shares>0 and left<=0 else None
+def required_capital(price,contracts,margin):return price*100*contracts*margin/100
+def pnl(side,n,quote,spot,repo,borrow,days,fees):
+    shares=n*100; costs=(quote+spot)*shares*fees/10000
+    if side=="Short spread":return (quote-compound(spot,repo,days))*shares-costs
+    return (compound(spot,repo-borrow,days)-quote)*shares-costs
