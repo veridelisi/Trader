@@ -9,13 +9,33 @@ st.markdown("""<style>
 h1{font-size:1.8rem}
 </style>""",unsafe_allow_html=True)
 if "cash" not in st.session_state:
-    st.session_state.update(cash=10000000.,start=10000000.,step=0,seed=17,order=None,ledger=[],score=0,events=[])
+    st.session_state.update(cash=10000000.,start=10000000.,step=0,seed=17,order=None,ledger=[],score=0,events=[],last_trade=None)
 if "selected_symbol" not in st.session_state:st.session_state.selected_symbol="PGSUS"
 def reset(x):
-    st.session_state.update(cash=float(x),start=float(x),step=0,seed=st.session_state.seed+1,order=None,ledger=[],score=0,events=[])
+    st.session_state.update(cash=float(x),start=float(x),step=0,seed=st.session_state.seed+1,order=None,ledger=[],score=0,events=[],last_trade=None)
 def books(sym,month):return scenario(sym,month,st.session_state.step,st.session_state.seed)
 def cash(x):return f"₺{x:,.2f}"
-def note(text):st.session_state.events.insert(0,{"Step":st.session_state.step,"Event":text})
+def note(text):
+    st.session_state.events.insert(0,{"Step":st.session_state.step,"Event":text})
+
+def next_trade_id():
+    return f"T{len(st.session_state.ledger)+1:04d}"
+
+def trade_snapshot(order, status):
+    return {
+        "Trade ID":order["trade_id"], "Symbol":order["symbol"],
+        "Expiry":order["month"], "Direction":order["side"],
+        "Contracts":order["contracts"], "Shares":order["contracts"]*100,
+        "Status":status, "Futures limit / fill":order["quote"],
+        "Futures fill step":order.get("fill_step"),
+        "Spot hedge VWAP":order.get("spot_hedge"),
+        "Hedge step":order.get("hedge_step"),
+        "Gross spread P&L":order.get("gross_pnl"),
+        "Projected carry-adjusted P&L":order.get("pnl"),
+        "Repo rate %":order["repo"],"Borrow rate %":order["borrow"],
+        "Carry days":order["days"],"Fees bps / leg":order["fee"],
+        "Reserved capital":order["locked"],"Settlement state":"NOT SETTLED",
+    }
 st.title("📊 SpreadLab | SSF Trading Terminal")
 st.caption("SIMULATED BIST single-stock futures • Full-market scanner → click a stock → order book → quote & spot hedge")
 st.warning("SIMULATED MARKET — NOT LIVE. All prices, depth, fills and capital outcomes are educational.",icon="🎮")
@@ -34,10 +54,10 @@ with st.sidebar:
         st.session_state.step+=1;note("Synthetic market advanced");st.rerun()
 locked=st.session_state.order["locked"] if st.session_state.order else 0
 for c,title,value in zip(st.columns(4),
-    ["Virtual equity","Available capital","Reserved capital","Trader score"],
+    ["Simulated equity incl. projected P&L","Available capital","Reserved capital","Trader score"],
     [cash(st.session_state.cash+locked),cash(st.session_state.cash),cash(locked),str(st.session_state.score)]):
     c.metric(title,value)
-main_tab,portfolio_tab,rules_tab=st.tabs(["📊 Trading Terminal","💼 Capital & Portfolio","📘 Rules"])
+main_tab,portfolio_tab,rules_tab=st.tabs(["📊 Trading Terminal","💼 Trade History & Portfolio","📘 Rules"])
 with main_tab:
     st.subheader("Market Scanner | Spot • M1 • M2 • Spreads • Reverse")
     d1=settlement_days(BASE_DATE,EXPIRIES["M1"])
@@ -135,7 +155,7 @@ with main_tab:
                     if abs(quote/tick-round(quote/tick))>1e-5:st.error(f"Price must use the futures tick: {tick}")
                     else:
                         st.session_state.cash-=reserve
-                        st.session_state.order={"symbol":symbol,"month":month,"side":side,"contracts":contracts,"quote":quote,"locked":reserve,"stage":"quote","days":days,"repo":repo,"borrow":borrow,"fee":fee}
+                        st.session_state.order={"trade_id":next_trade_id(),"symbol":symbol,"month":month,"side":side,"contracts":contracts,"quote":quote,"locked":reserve,"stage":"quote","days":days,"repo":repo,"borrow":borrow,"fee":fee,"placed_step":st.session_state.step}
                         note("Futures limit quote placed");st.rerun()
         elif order["stage"]=="quote":
             st.info(f"Working order: {order['symbol']} {order['month']} | {order['side']} | {order['contracts']} contracts at {order['quote']:.4f}")
@@ -147,7 +167,7 @@ with main_tab:
                 level=ff["bid"][0][0] if order["side"]=="Short spread" else ff["ask"][0][0]
                 crossed=level>=order["quote"] if order["side"]=="Short spread" else level<=order["quote"]
                 if crossed:
-                    order["stage"]="hedge";note("Futures quote virtually filled. Spot hedge required!")
+                    order["stage"]="hedge";order["fill_step"]=st.session_state.step;note("Futures filled. Spot hedge required!")
                 else:note("Quote remains resting; market has not crossed the limit.")
                 st.rerun()
         else:
@@ -165,11 +185,16 @@ with main_tab:
                     estimate=pnl(order["side"],order["contracts"],order["quote"],avg,order["repo"],order["borrow"],order["days"],order["fee"])
                     a,b=st.columns(2);a.metric("Spot hedge VWAP",cash(avg));b.metric("Repo-adjusted illustrative P&L",cash(estimate))
                     if st.button("Execute virtual spot hedge",type="primary"):
-                        order.update(spot_hedge=avg,pnl=estimate,hedge_step=st.session_state.step)
+                        gross=(order["quote"]-avg)*shares if order["side"]=="Short spread" else (avg-order["quote"])*shares
+                        order.update(spot_hedge=avg,pnl=estimate,gross_pnl=gross,
+                                     hedge_step=st.session_state.step,status="HEDGED — NOT SETTLED")
                         st.session_state.cash+=order["locked"]+estimate
-                        st.session_state.ledger.append(order.copy());st.session_state.order=None
+                        record=trade_snapshot(order,"HEDGED — NOT SETTLED")
+                        st.session_state.ledger.append(record)
+                        st.session_state.last_trade=record.copy()
+                        st.session_state.order=None
                         st.session_state.score+=10 if estimate>0 else 3
-                        note(f"Spot hedge completed; outcome {cash(estimate)}");st.rerun()
+                        note(f"Spot hedge executed; projected carry P&L {cash(estimate)}");st.rerun()
     with risk_tab:
         st.subheader("Risk controls and hedge exposure")
         stop_ticks=st.slider("Vertical stop (spot ticks)",1,40,15)
@@ -182,16 +207,69 @@ with main_tab:
         c.metric("Borrow rate",f"{borrow:.1f}%")
         st.info("Stops are advisory in this release; they do not automatically liquidate positions. Use Quote & Hedge to decide when to hedge.")
 with portfolio_tab:
-    st.subheader("Virtual cash & capital management")
-    a,b,c=st.columns(3)
-    a.metric("Initial funds",cash(st.session_state.start))
-    b.metric("Locked capital",cash(locked))
-    c.metric("Booked P&L",cash(st.session_state.cash+locked-st.session_state.start))
+    st.subheader("💼 Trade History & Portfolio")
+    st.caption("Paper-only records for this challenge. Hedged does NOT mean the futures contract has settled. "
+               "Projected carry P&L is not realized cash profit. Records reset on New challenge.")
+    projected=sum(float(t["Projected carry-adjusted P&L"] or 0) for t in st.session_state.ledger)
+    active=st.session_state.order
+    a,b,c,d=st.columns(4)
+    a.metric("Initial virtual capital",cash(st.session_state.start))
+    b.metric("Available simulated capital",cash(st.session_state.cash))
+    c.metric("Currently reserved",cash(locked))
+    d.metric("Projected carry P&L",cash(projected))
+    x,y,z=st.columns(3)
+    x.metric("Hedged, not settled",len(st.session_state.ledger))
+    y.metric("Working futures orders",1 if active and active["stage"]=="quote" else 0)
+    z.metric("Unhedged share exposure",active["contracts"]*100 if active and active["stage"]=="hedge" else 0)
+    st.warning("Training convention: projected carry P&L is credited to virtual capital immediately after "
+               "spot hedge. It is NOT actual settlement or realized cash profit.",icon="ℹ️")
+    if st.session_state.last_trade:
+        last=st.session_state.last_trade
+        st.success(f"Last hedge: {last['Trade ID']} · {last['Symbol']} {last['Expiry']} · "
+                   f"{last['Contracts']} contract(s) · projected P&L {cash(last['Projected carry-adjusted P&L'])}")
+    st.markdown("#### Active orders and exposure")
+    if active:
+        st.dataframe(pd.DataFrame([trade_snapshot(active,
+            "WORKING — NOT FILLED" if active["stage"]=="quote" else "FUTURES FILLED — HEDGE OPEN")]),
+            hide_index=True,use_container_width=True)
+        if active["stage"]=="hedge":
+            st.error("Spot hedge still open. Go back to Quote & Hedge to manage this exposure.")
+    else:
+        st.info("No working order or unhedged futures exposure.")
+    st.markdown("#### Trade history — hedged positions")
     if st.session_state.ledger:
-        table=pd.DataFrame(st.session_state.ledger);st.dataframe(table,hide_index=True,use_container_width=True)
-        st.download_button("Download trade ledger (.csv)",table.to_csv(index=False),"spreadlab_ledger.csv","text/csv")
-    else:st.info("No completed two-leg trades yet.")
-    if st.session_state.events:st.dataframe(pd.DataFrame(st.session_state.events),hide_index=True,use_container_width=True)
+        table=pd.DataFrame(st.session_state.ledger)
+        cols=["Trade ID","Symbol","Expiry","Direction","Contracts","Shares","Status",
+              "Futures limit / fill","Spot hedge VWAP","Gross spread P&L",
+              "Projected carry-adjusted P&L","Settlement state"]
+        st.dataframe(table[cols],hide_index=True,use_container_width=True)
+        st.download_button("⬇ Download trade history (CSV)",
+                           table.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="spreadlab_trade_history.csv",mime="text/csv")
+        ids=[t["Trade ID"] for t in st.session_state.ledger]
+        selected=st.selectbox("Inspect transaction",ids,index=len(ids)-1)
+        rec=next(t for t in st.session_state.ledger if t["Trade ID"]==selected)
+        st.markdown(f"**{selected} — {rec['Symbol']} {rec['Expiry']} · {rec['Status']}**")
+        aa,bb,cc,dd=st.columns(4)
+        aa.metric("Futures execution",f"₺{rec['Futures limit / fill']:.4f}")
+        bb.metric("Spot hedge VWAP",f"₺{rec['Spot hedge VWAP']:.4f}")
+        cc.metric("Gross spread",cash(rec["Gross spread P&L"]))
+        dd.metric("Carry-adjusted projection",cash(rec["Projected carry-adjusted P&L"]))
+        st.caption(f"Futures fill step: {rec['Futures fill step']}; hedge step: {rec['Hedge step']}. "
+                   f"Carry: {rec['Carry days']} days; repo: {rec['Repo rate %']}%; "
+                   f"borrow: {rec['Borrow rate %']}%; fee: {rec['Fees bps / leg']} bps/leg. "
+                   "No independent maturity settlement is simulated.")
+    else:
+        st.info("No hedged trades yet. Executing a spot hedge will create a detailed record.")
+    st.markdown("#### Event log")
+    if st.session_state.events:
+        events=pd.DataFrame(st.session_state.events)
+        st.dataframe(events,hide_index=True,use_container_width=True)
+        st.download_button("⬇ Download event log (CSV)",
+                           events.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="spreadlab_events.csv",mime="text/csv")
+    else:
+        st.caption("No events recorded.")
 with rules_tab:
     st.subheader("Your mission")
     st.markdown("""1. Scan M1 and M2 spreads and identify a possible basis trade.
@@ -201,7 +279,7 @@ with rules_tab:
 5. Hedge in the spot book immediately—or wait and risk slippage.
 6. Maximize repo-adjusted paper returns without overallocating capital.""")
     st.info("Training benchmarks: short basis above repo; reverse basis below repo minus stock-borrow cost.")
-    st.markdown("**Limitations**: deterministic synthetic quotes; all-or-none fills, no queue or partial execution; simplifying spot-borrow, funding, margin and commission assumptions. A completed hedge is settled immediately as a hypothetical carry-adjusted P&L, not an actual cash flow. No trade routing.")
+    st.markdown("**Limitations**: deterministic synthetic quotes; all-or-none fills, no queue or partial execution; simplifying spot-borrow, funding, margin and commission assumptions. A completed hedge is credited immediately as hypothetical carry-adjusted P&L to virtual capital but labelled HEDGED / NOT SETTLED in Trade History. No actual maturity settlement, real cash flow or trade routing.")
     st.table(pd.DataFrame([{"Maturity":"M1","Expiry":"31 Dec 2026","Physical settlement":"05 Jan 2027","Days":12},{"Maturity":"M2","Expiry":"29 Jan 2027","Physical settlement":"02 Feb 2027","Days":40}]))
 st.divider()
 st.caption("English-only SSF training simulator | no broker connection, live data or real-money transactions.")
